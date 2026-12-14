@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kernel-lab"
+version = "0.1.0"
+description = "SwapGPT: a tiny GPT whose attention, LayerNorm and matmul can be swapped between PyTorch and Triton kernels."
+requires-python = ">=3.9"
+# torch and triton are NOT listed here: the right build depends on your hardware.
+# See SETUP.md for how to install them.
+dependencies = [
+    "numpy",
+    "matplotlib",
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+include = ["kernel_lab*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
