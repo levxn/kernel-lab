@@ -78,6 +78,36 @@ python -m kernel_lab.train --preset tiny --device cpu --steps 200    # any lapto
 The loss should go down (from about 4.2 towards 2.5 or lower), and `visualizations/loss_curve.png`
 is written.
 
+## 5. What to run next
+
+```bash
+python -m kernel_lab.demo                                  # one-command tour; works without a GPU
+python -m kernel_lab.train --steps 1000                    # train the model
+python -m kernel_lab.bench.cli bench --op all              # correctness check + timing for every backend
+python -m kernel_lab.bench.cli bench --op all --flush-cache   # same, but with the GPU caches cleared before each call
+python -m kernel_lab.e2e --steps 500                       # same training with different backend mixes
+python -m kernel_lab.dashboard                             # live view at http://localhost:8000
+pytest tests/ -q                                           # every backend against the reference
+```
+
+Triton backends only appear when Triton is installed and an NVIDIA or AMD GPU is present; everywhere else they
+are skipped automatically.
+
+### Using the dashboard on a remote machine
+
+The dashboard serves a web page on port 8000 of the machine it runs on. From your own computer, forward that
+port and open the page locally:
+```bash
+ssh -L 8000:localhost:8000 <your-ssh-host>      # leave this session open
+# then browse to http://localhost:8000
+```
+In VS Code or Cursor, open the "Ports" tab and forward port 8000 instead. To start several runs from the
+dashboard itself for a side-by-side comparison:
+```bash
+python -m kernel_lab.dashboard --run "--device cpu --preset tiny --tag cpu" --run "--device cuda --preset tiny --tag gpu"
+```
+The page is not password protected, so keep the default `--host 127.0.0.1` unless you are on a trusted network.
+
 ## Sharing charts without your hardware details
 
 Benchmark and comparison charts stamp the GPU name and the torch build (which can contain `+rocm...`
