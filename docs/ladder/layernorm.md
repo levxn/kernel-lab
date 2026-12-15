@@ -50,3 +50,25 @@ the cost of supporting training there.
   in cache would show a bigger difference.
 - The "model" size is so small that every Triton level lands at about the same time (launch-bound).
 - Tuning is not magic: the tuned level wins on one shape and loses on two.
+
+## In real training
+
+`python -m kernel_lab.e2e --ladder layernorm --steps 300` trains the model once per level (everything else naive,
+fp32, 300 steps). All runs learn the identical model (train loss 2.2831, validation loss 2.3169). Every level uses a
+shared backward pass (the row statistics are recomputed and a Triton backward kernel is used), so only the forward
+differs.
+
+| level | backend | ms/step | vs naive | peak memory |
+|---|---|---|---|---|
+| 0 | `naive_pytorch` | 34.4 | 1.00x | 1016 MiB |
+| 1 | `triton_3pass` | 32.1 | 1.07x | 880 MiB |
+| 2 | `triton_2pass` | 32.1 | 1.07x | 880 MiB |
+| 3 | `triton_row` | 32.0 | 1.07x | 880 MiB |
+| 4 | `triton_tuned` | 32.0 | 1.07x | 880 MiB |
+| reference | `triton` | 31.6 | 1.09x | 880 MiB |
+
+![LayerNorm levels in training](../images/e2e_ladder_layernorm.png)
+
+- Any Triton level makes training about 7% faster and saves about 13% memory, and the levels are indistinguishable
+  from each other: the forward differences (microseconds) are tiny next to a whole training step.
+- The dedicated `triton` kernel (with its own saved statistics) is slightly ahead at 1.09x.

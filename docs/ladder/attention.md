@@ -51,7 +51,27 @@ This is the fastest implementation at every shape here and 3.1x faster than PyTo
   skipping gain at level 4 is much smaller there (1.04x). Parallelism matters as well as the arithmetic.
 - PyTorch's own fused kernel is slower than our levels 3 and 4 here. That result is specific to this GPU and
   software build, so it should not be read as a general statement.
-- Only levels 1 and 4 can be used for training (with a hybrid backward that recomputes with plain PyTorch).
-  Levels 2 and 3 are forward-only learning steps.
+- Every level can be used for training through the same hybrid backward (it recomputes attention with plain PyTorch).
 - Small kernels can vary between separate benchmark runs. The naive attention at the "model" shape occasionally
   measured about 1.8x slower than usual, so single numbers at that shape should be treated with caution.
+
+## In real training
+
+`python -m kernel_lab.e2e --ladder attention --steps 300` trains the model once per level (everything else naive,
+fp32, 300 steps). Every run learns the identical model (train loss 2.2831, validation loss 2.3169 in all six).
+
+| level | backend | ms/step | vs naive | peak memory |
+|---|---|---|---|---|
+| 0 | `naive_pytorch` | 33.4 | 1.00x | 1016 MiB |
+| 1 | `triton` | 35.4 | 0.94x | 906 MiB |
+| 2 | `triton_two_pass` | 41.2 | 0.81x | 906 MiB |
+| 3 | `triton_flash_noskip` | 39.2 | 0.85x | 906 MiB |
+| 4 | `triton_flash` | 37.2 | 0.90x | 906 MiB |
+| reference | `sdpa_pytorch` | 37.9 | 0.88x | 888 MiB |
+
+![attention levels in training](../images/e2e_ladder_attention.png)
+
+- Among the new levels, training time follows the forward benchmark: level 2 is slowest and level 4 fastest.
+- None of them beats naive. By construction the hybrid backward recomputes attention in plain PyTorch, so each step
+  pays for the Triton forward and then a full PyTorch forward and backward. All of them do save about 11% of memory.
+- A fused Triton backward kernel would be the way to turn the forward-only gains into training gains.

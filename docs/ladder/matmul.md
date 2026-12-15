@@ -45,3 +45,24 @@ list apparently does not contain the best configuration.
 - Ordering and tuning matter for large matrices and do little for small ones.
 - Matching a vendor library on every shape is not the goal; the best hand-written level lands at 0.82x to 1.04x
   of it here, and understanding the remaining gap is the useful part.
+
+## In real training
+
+`python -m kernel_lab.e2e --ladder matmul --steps 300` trains the model once per level (everything else naive,
+fp32, 300 steps). All runs learn the identical model (train loss 2.2831, validation loss 2.3169). Each level also
+runs its two backward matmuls with its own kernel and settings.
+
+| level | backend | ms/step | vs vendor library | peak memory |
+|---|---|---|---|---|
+| 0 | `naive_pytorch` (vendor library) | 34.4 | 1.00x | 1016 MiB |
+| 1 | `triton_tile32` | 47.5 | 0.72x | 1016 MiB |
+| 2 | `triton_tile128` | 38.0 | 0.90x | 1016 MiB |
+| 3 | `triton_grouped` | 38.0 | 0.90x | 1016 MiB |
+| 4 | `triton` (autotuned) | 35.3 | 0.97x | 1016 MiB |
+
+![matmul levels in training](../images/e2e_ladder_matmul.png)
+
+- Unlike LayerNorm and attention, matmul climbs cleanly in real training, because the same kernel runs in the
+  forward pass and in both backward matmuls of every MLP layer.
+- The training runs use exact fp32 arithmetic, which is a harder case for these kernels than the fp16 benchmark
+  above, so the ratios differ from the benchmark ratios.

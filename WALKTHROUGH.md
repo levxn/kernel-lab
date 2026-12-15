@@ -120,7 +120,12 @@ Instead of jumping from the plain version straight to the fastest one, the proje
 Each level is checked against the reference and timed against the one below it, so you can see what each
 idea is actually worth. The surprise is how uneven the gains are: for LayerNorm nearly all of the gain comes from
 the first step (fusion) and later ideas move the numbers only a little, while for matmul the tile size alone is
-worth about 2x. And a higher level is not guaranteed to be faster, which the charts show honestly. The write-ups in
+worth about 2x. And a higher level is not guaranteed to be faster, which the charts show honestly.
+
+Because every level can also be used for training, `python -m kernel_lab.e2e --ladder <op>` trains the model once per
+level and shows what each idea is worth in a real run. For matmul the ladder climbs there too; for LayerNorm every
+level gives the same small speedup; and for attention the levels keep their order but none beats the plain version,
+because the backward pass is not fused. The same model is learned every time. The write-ups in
 `docs/ladder/` explain each step, and CONTRIBUTING.md explains how to add your own level.
 
 ## 10. Things to try

@@ -12,7 +12,10 @@ Existing levels and their write-ups: [docs/ladder/layernorm.md](docs/ladder/laye
 - **`level`** is the position on the ladder: `0` is the reference (`naive_pytorch`), higher means "more optimized
   than the level below". Each op has exactly one backend per level number.
 - **`tier`** is something different: `1` = forward only (benchmark-only), `2` = also has a backward pass, so it
-  can be used for training. New levels are normally tier 1.
+  can be used for training. A level may stay tier 1 (a complete contribution). To make one trainable, run its
+  forward function through a shared helper: `HybridAttention` (`ops/attention/triton_kernel.py`),
+  `HybridLayerNorm` (`ops/layernorm/_hybrid.py`), or, for matmul, a small `torch.autograd.Function` as in
+  `ops/matmul/triton_tiles.py`. The gradient tests then check it automatically.
 - A backend with no `level` (for example PyTorch's own fused attention) is not a step of the ladder; it is drawn
   as a dashed reference line.
 - A higher level is **not guaranteed to be faster**. If your idea does not help on your hardware, that is a
@@ -47,10 +50,13 @@ Existing levels and their write-ups: [docs/ladder/layernorm.md](docs/ladder/laye
    pytest tests/ -q
    ```
    `tests/test_ladder.py` also checks that your level number is unique and the reference stays at level 0.
+   If your backend is tier 2, `tests/test_gradients.py` compares its gradients with the reference too.
+   The first run compiles the Triton kernels, which can take several minutes; later runs reuse them.
 6. **Benchmark it** and look at the ladder chart:
    ```bash
    python -m kernel_lab.bench.cli bench --op layernorm
    ```
+   If your level is tier 2, also try it in real training: `python -m kernel_lab.e2e --ladder layernorm --steps 300`.
    Run it two or three times. Small kernels can vary from run to run (we have seen the same code measure up to
    1.8x apart in separate runs), so compare runs before drawing conclusions.
 7. **Write it up** in a few paragraphs in `docs/ladder/<op>.md`: what changed, what you expected, what you
@@ -79,7 +85,7 @@ benchmark output you paste into the pull request.
 - **LayerNorm:** fuse a residual add into the kernel; a variant that keeps the statistics in a wider type.
 - **Matmul:** different `BLOCK_K` or software-pipelining depth (`num_stages`); split-K for tall-skinny shapes;
   a persistent kernel that keeps programs resident and loops over tiles.
-- **Attention:** a block-size choice per head size; a Triton backward kernel (this would make a level tier 2);
+- **Attention:** a block-size choice per head size; a fused Triton backward kernel (every level currently trains through a shared hybrid backward);
   grouped-query attention.
 - **Any op:** a level that works on shapes the current ones reject (for example head sizes that are not a power
   of two).
