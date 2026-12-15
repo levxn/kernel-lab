@@ -83,6 +83,14 @@ def _compare(out, ref, atol, rtol):
     return torch.allclose(out.float(), ref.float(), atol=atol, rtol=rtol), err
 
 
+def _add_ladder_speedups(shape_rows):
+    """Adds `speedup_vs_prev_level` to each timed ladder backend: how much faster it is than the nearest
+    lower-level backend that passed its check. Backends without a level are left alone."""
+    timed = sorted((r for r in shape_rows if r.get("level") is not None and r.get("latency_ms")), key=lambda r: r["level"])
+    for lower, higher in zip(timed, timed[1:]):
+        higher["speedup_vs_prev_level"] = lower["latency_ms"] / higher["latency_ms"]
+
+
 def gate_backend(op, name, device, dtypes):
     """Quick correctness check of one backend against the reference on the op's small test shapes.
     Returns (ok, message). Used by train.py so a broken backend can never be trained with."""
@@ -136,11 +144,13 @@ def run_op(op, device, dtype, include_large=True, warmup=10, iters=30, flush_cac
             continue
 
         ref_ms = None
+        first_row = len(rows)
         for name in order:
             if backends[name].get("gpu_only") and device.type != "cuda":
                 print(f"  [{op}/{shape['name']}] {name:<16} skipped (needs an NVIDIA/AMD GPU)")
                 continue
-            row = {**base, "backend": name, "tier": backends[name]["tier"], "flops": flops, "bytes": nbytes}
+            row = {**base, "backend": name, "tier": backends[name]["tier"], "level": backends[name].get("level"),
+                   "flops": flops, "bytes": nbytes}
             try:
                 out = backends[name]["fn"](*inputs)
                 synchronize(device)
@@ -163,6 +173,7 @@ def run_op(op, device, dtype, include_large=True, warmup=10, iters=30, flush_cac
             rows.append(row)
             print(f"  [{op}/{shape['name']}] {name:<16} {row['status']:<18}"
                   + (f" {row['latency_ms']:.3f} ms" if "latency_ms" in row else ""))
+        _add_ladder_speedups(rows[first_row:])
         _free(device)
     return rows
 

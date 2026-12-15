@@ -5,7 +5,7 @@ import torch
 from kernel_lab.registry import register_backend
 
 
-@register_backend("attention", "naive_pytorch", tier=2, description="plain PyTorch, materializes the full score matrix")
+@register_backend("attention", "naive_pytorch", tier=2, level=0, description="plain PyTorch, materializes the full score matrix")
 def attention(q, k, v):
     # q, k, v: (batch, n_head, seq_len, head_dim)
     seq_len = q.size(-2)

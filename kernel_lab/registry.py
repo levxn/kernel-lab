@@ -13,15 +13,17 @@ _REGISTRY = {}  # {op: {name: {"fn": callable, "tier": int, "description": str}}
 _loaded = False
 
 
-def register_backend(op, name, tier=1, description="", gpu_only=False):
+def register_backend(op, name, tier=1, description="", gpu_only=False, level=None):
     """Decorator that registers `fn` as backend `name` of operation `op`.
 
     tier=1: forward only (benchmark-only). tier=2: has a backward pass, usable for training.
     gpu_only=True: the backend cannot run on CPU tensors (benchmarks and the training gate skip it there).
+    level: position on the op's optimization ladder (0 = the reference, higher = more optimized).
+    Leave it as None for backends that are comparison points rather than steps (e.g. a vendor kernel).
     """
 
     def decorator(fn):
-        _REGISTRY.setdefault(op, {})[name] = {"fn": fn, "tier": tier, "description": description, "gpu_only": gpu_only}
+        _REGISTRY.setdefault(op, {})[name] = {"fn": fn, "tier": tier, "description": description, "gpu_only": gpu_only, "level": level}
         return fn
 
     return decorator
@@ -52,3 +54,11 @@ def list_backends(op=None):
     if op is not None:
         return dict(_REGISTRY.get(op, {}))
     return {o: dict(b) for o, b in _REGISTRY.items()}
+
+
+def get_ladder(op):
+    """The optimization ladder of `op`: [(level, name, info)] sorted from level 0 upwards.
+    Backends registered without a level are not part of the ladder."""
+    _ensure_loaded()
+    entries = [(info["level"], name, info) for name, info in _REGISTRY.get(op, {}).items() if info.get("level") is not None]
+    return sorted(entries, key=lambda e: e[0])

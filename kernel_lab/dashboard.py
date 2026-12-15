@@ -201,6 +201,7 @@ PAGE = r"""<!doctype html>
   /* benchmarks */
   .brow { display:grid; grid-template-columns:230px 1fr 190px; gap:12px; align-items:center; padding:5px 0; font-size:13px; }
   .bname { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .lvl { font-size:11px; padding:0 6px; margin-right:6px; border-radius:4px; background:#1d3050; color:#a9c9ff; }
   .btrack { background:var(--panel2); border-radius:4px; height:20px; position:relative; }
   .bbar { height:100%; border-radius:4px; }
   .bbar.ref { background:#6b7686; } .bbar.ok { background:var(--accent); }
@@ -426,7 +427,9 @@ async function loadBench() {
       const rows = d.rows.filter(r => r.shape === shape), maxMs = Math.max(...rows.map(r => r.latency_ms || 0), 1e-9), card = el("div", undefined, "card");
       card.appendChild(el("h3", shape)); card.appendChild(el("div", Object.entries(rows[0].dims || {}).map(([k, v]) => k + "=" + v).join("  "), "hint"));
       for (const r of rows) {
-        const row = el("div", undefined, "brow"); row.appendChild(el("div", backendLabel(d.op, r.backend), "bname"));
+        const row = el("div", undefined, "brow"), nm = el("div", backendLabel(d.op, r.backend), "bname");
+        if (r.level !== undefined && r.level !== null) nm.prepend(el("span", "L" + r.level, "lvl"));
+        row.appendChild(nm);
         const track = el("div", undefined, "btrack");
         if (r.latency_ms) { const bar = el("div", undefined, "bbar " + (r.status === "reference" ? "ref" : "ok")); bar.style.width = Math.max(1, r.latency_ms / maxMs * 100) + "%"; track.appendChild(bar); }
         else track.appendChild(el("span", " " + r.status + (r.message ? ": " + r.message : ""), "bad"));

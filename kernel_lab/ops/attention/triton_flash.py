@@ -76,7 +76,7 @@ def flash_forward(q, k, v):
 
 
 @register_backend(
-    "attention", "triton_flash", tier=2, gpu_only=True,
+    "attention", "triton_flash", tier=2, level=4, gpu_only=True,
     description="Triton fused online-softmax attention with causal block skipping (no TxT matrix). Backward recomputed in PyTorch (hybrid).",
 )
 def attention(q, k, v):

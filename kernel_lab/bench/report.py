@@ -40,23 +40,24 @@ def _excluded_note(rows):
 
 
 def markdown_table(data):
-    lines = [
-        f"### {data['op']}  ({_stamp(data['meta'])})",
-        "",
-        "| shape | backend | status | latency ms | speedup vs naive | TFLOP/s | GB/s | extra mem MiB | max abs err |",
-        "|---|---|---|---|---|---|---|---|---|",
-    ]
+    levels = any(r.get("level") is not None for r in data["rows"])
+    head = (["shape", "backend"] + (["level"] if levels else []) + ["status", "latency ms", "speedup vs naive"]
+            + (["vs prev level"] if levels else []) + ["TFLOP/s", "GB/s", "extra mem MiB", "max abs err"])
+    lines = [f"### {data['op']}  ({_stamp(data['meta'])})", "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
 
-    def f(r, key, fmt):
+    def num(r, key, fmt, suffix=""):
         v = r.get(key)
-        return "-" if v is None else format(v, fmt)
+        return "-" if v is None else format(v, fmt) + suffix
 
     for r in data["rows"]:
-        lines.append(
-            f"| {r['shape']} | {r['backend']} | {r['status']} | {f(r, 'latency_ms', '.3f')} | "
-            f"{f(r, 'speedup_vs_naive', '.2f')}x | {f(r, 'tflops', '.2f')} | {f(r, 'gbps', '.1f')} | "
-            f"{f(r, 'peak_mem_mib', '.1f')} | {f(r, 'max_abs_err', '.2e')} |"
-        )
+        cells = [r["shape"], r["backend"]]
+        if levels:
+            cells.append("-" if r.get("level") is None else f"L{r['level']}")
+        cells += [r["status"], num(r, "latency_ms", ".3f"), num(r, "speedup_vs_naive", ".2f", "x")]
+        if levels:
+            cells.append(num(r, "speedup_vs_prev_level", ".2f", "x"))
+        cells += [num(r, "tflops", ".2f"), num(r, "gbps", ".1f"), num(r, "peak_mem_mib", ".1f"), num(r, "max_abs_err", ".2e")]
+        lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
@@ -160,6 +161,70 @@ def plot_roofline(data, path, peak_tflops=None, peak_gbps=None):
     return path
 
 
+def plot_ladder(data, path):
+    """The optimization ladder: latency at each level (one line per shape), plus how much each level gained
+    over the one below it. Backends without a level (e.g. a vendor kernel) become dashed reference lines."""
+    import numpy as np
+
+    plt = _plt()
+    rows = [r for r in data["rows"] if r.get("latency_ms")]
+    ladder = [r for r in rows if r.get("level") is not None]
+    levels = sorted({r["level"] for r in ladder})
+    if len(levels) < 3:
+        return None  # a ladder needs at least three levels to be worth drawing
+    shapes = list(dict.fromkeys(r["shape"] for r in ladder))
+
+    fig, (ax, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2))
+    for si, shape in enumerate(shapes):
+        color = f"C{si}"
+        points = sorted((r for r in ladder if r["shape"] == shape), key=lambda r: r["level"])
+        ax.plot([p["level"] for p in points], [p["latency_ms"] for p in points], "-o", color=color, label=shape)
+        for p in points:
+            ax.annotate(p["backend"], (p["level"], p["latency_ms"]), textcoords="offset points", xytext=(4, 6), fontsize=6, color=color)
+        for r in rows:  # reference lines: backends that are not steps of the ladder
+            if r["shape"] == shape and r.get("level") is None:
+                ax.axhline(r["latency_ms"], color=color, ls="--", alpha=0.5, lw=1)
+                ax.text(levels[-1] + 0.12, r["latency_ms"], r["backend"] + " (reference)", fontsize=6, color=color, va="center", ha="left")
+        if data["op"] == "matmul":  # the level-0 matmul IS the vendor library: show it as the ceiling
+            base = [p for p in points if p["level"] == 0]
+            if base:
+                ax.axhline(base[0]["latency_ms"], color=color, ls=":", alpha=0.6, lw=1)
+    ax.set_xticks(levels)
+    ax.set_xticklabels([f"L{lv}" for lv in levels])
+    ax.set_xlim(levels[0] - 0.3, levels[-1] + 1.1)  # room on the right for the reference-line labels
+    ax.set_yscale("log")
+    ax.set_xlabel("optimization level")
+    ax.set_ylabel("latency (ms, lower is better)")
+    ax.set_title("Latency by level", fontsize=10)
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(title="shape", fontsize=8)
+
+    gains = [lv for lv in levels if any(r["level"] == lv and r.get("speedup_vs_prev_level") for r in ladder)]
+    width = 0.8 / max(len(shapes), 1)
+    for si, shape in enumerate(shapes):
+        vals = []
+        for lv in gains:
+            match = [r for r in ladder if r["shape"] == shape and r["level"] == lv and r.get("speedup_vs_prev_level")]
+            vals.append(match[0]["speedup_vs_prev_level"] if match else float("nan"))
+        bars = ax2.bar(np.arange(len(gains)) + si * width, vals, width, color=f"C{si}", label=shape)
+        ax2.bar_label(bars, labels=[f"{v:.2f}x" if v == v else "" for v in vals], fontsize=7, padding=2)
+    ax2.axhline(1.0, color="k", ls="--", lw=1)
+    ax2.set_xticks(np.arange(len(gains)) + width * (len(shapes) - 1) / 2)
+    ax2.set_xticklabels([f"L{lv}" for lv in gains])
+    ax2.set_ylabel("speedup over the level below (above the line = faster)")
+    ax2.set_title("What each level gained", fontsize=10)
+    ax2.grid(axis="y", alpha=0.3)
+
+    fig.suptitle(f"{data['op']}: optimization ladder", fontsize=12)
+    note = _excluded_note(data["rows"])
+    fig.text(0.5, 0.01, _stamp(data["meta"]) + ("\n" + note if note else ""), ha="center", fontsize=7, color="gray")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.95))
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return path
+
+
 def generate_report(op, results_dir="results", vis_dir="visualizations", peak_tflops=None, peak_gbps=None):
     data = load(op, results_dir)
     if data is None:
@@ -170,7 +235,8 @@ def generate_report(op, results_dir="results", vis_dir="visualizations", peak_tf
     print(table)
     try:
         for p in (plot_bench(data, Path(vis_dir) / f"bench_{op}.png"),
-                  plot_roofline(data, Path(vis_dir) / f"roofline_{op}.png", peak_tflops, peak_gbps)):
+                  plot_roofline(data, Path(vis_dir) / f"roofline_{op}.png", peak_tflops, peak_gbps),
+                  plot_ladder(data, Path(vis_dir) / f"ladder_{op}.png")):
             if p:
                 print(f"saved {p}")
     except ImportError:

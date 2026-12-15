@@ -39,6 +39,7 @@ ATTENTION = OpSpec(
     shapes=[
         {"name": "model", "dims": dict(B=32, H=4, T=256, D=64), "large": False},
         {"name": "long", "dims": dict(B=8, H=4, T=1024, D=64), "large": True},
+        {"name": "longer", "dims": dict(B=2, H=4, T=2048, D=64), "large": True},
     ],
     test_shapes=[dict(B=2, H=2, T=16, D=16), dict(B=1, H=4, T=50, D=32), dict(B=2, H=2, T=128, D=64)],
     make_inputs=_attn_inputs,
@@ -61,8 +62,11 @@ LAYERNORM = OpSpec(
     shapes=[
         {"name": "model", "dims": dict(rows=8192, dim=256), "large": False},
         {"name": "wide", "dims": dict(rows=8192, dim=2048), "large": True},
+        {"name": "narrow", "dims": dict(rows=65536, dim=128), "large": True},  # many tiny rows
+        {"name": "xwide", "dims": dict(rows=2048, dim=16384), "large": True},  # very long rows
     ],
-    test_shapes=[dict(rows=4, dim=64), dict(rows=7, dim=100), dict(rows=33, dim=257), dict(rows=8, dim=1024)],
+    test_shapes=[dict(rows=4, dim=64), dict(rows=7, dim=100), dict(rows=33, dim=257), dict(rows=8, dim=1024),
+                 dict(rows=5, dim=300), dict(rows=3, dim=4100)],
     make_inputs=_ln_inputs,
     flops=lambda d: 8.0 * d["rows"] * d["dim"],  # rough: mean, variance, normalize, scale, shift
     nbytes=lambda d, s: 2.0 * d["rows"] * d["dim"] * s,  # read x + write y

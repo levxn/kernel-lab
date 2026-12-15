@@ -76,7 +76,7 @@ class HybridAttention(torch.autograd.Function):
 
 
 @register_backend(
-    "attention", "triton", tier=2, gpu_only=True,
+    "attention", "triton", tier=2, level=1, gpu_only=True,
     description="Triton: scores matmul + causal softmax + PV matmul (materializes TxT). Backward recomputed in PyTorch (hybrid).",
 )
 def attention(q, k, v):
