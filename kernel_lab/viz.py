@@ -97,6 +97,7 @@ def main(argv=None):
     p.add_argument("--layer", type=int, default=-1, help="which layer (default: the last one)")
     p.add_argument("--text", default=DEFAULT_TEXT)
     p.add_argument("--out", default="visualizations/attention_heatmap.png")
+    p.add_argument("--title", default="", help="optional extra text for the figure title")
     p.add_argument("--device", default=None)
     args = p.parse_args(argv)
 
@@ -106,7 +107,7 @@ def main(argv=None):
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
     model = SwapGPT(ckpt["cfg"]).to(device)
     model.load_state_dict(ckpt["model"])
-    save_attention_heatmap(model, CharData(), device, args.out, args.text, args.layer, title=Path(args.checkpoint).stem)
+    save_attention_heatmap(model, CharData(), device, args.out, args.text, args.layer, title=args.title)
 
 
 if __name__ == "__main__":

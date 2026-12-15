@@ -3,7 +3,8 @@
     python -m kernel_lab.demo
 
 It (1) trains a tiny GPT for a short while, (2) benchmarks naive vs PyTorch's fused attention on small
-shapes, checking that both give the same answer, and (3) saves charts. Takes about a minute on a laptop.
+shapes, checking that both give the same answer, and (3) saves charts. Takes a few minutes on a CPU
+(well under a minute of that on a GPU).
 """
 
 import torch
@@ -18,7 +19,7 @@ def main():
     print(f"Using device: {device}\n")
 
     print("== Step 1/2: train a tiny GPT on Shakespeare ==")
-    steps = "150" if device.type == "cpu" else "300"
+    steps = "100" if device.type == "cpu" else "300"
     train.main(["--preset", "tiny", "--steps", steps, "--batch-size", "16", "--log-every", "25",
                 "--tag", "demo", "--no-live"])
 

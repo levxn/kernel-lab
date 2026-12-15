@@ -29,7 +29,8 @@ def _stamp(meta):
     cache = " | cold cache" if meta.get("flush_cache") else ""
     name, torch_version = meta["device_name"], meta["torch"]
     if os.environ.get("KERNEL_LAB_HIDE_DEVICE") == "1":  # for sharing charts without hardware details
-        name, torch_version = "GPU", torch_version.split("+")[0]
+        name = "GPU" if str(meta.get("device", "")).startswith(("cuda", "mps")) else "CPU"
+        torch_version = torch_version.split("+")[0]
     return f"{name} | {meta['dtype']} | torch {torch_version} | triton {triton}{cache} | {meta['timestamp']}"
 
 

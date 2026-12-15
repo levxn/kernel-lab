@@ -96,6 +96,15 @@ def build_configs(extras, results_dir="results"):
     return unique
 
 
+def load_saved_runs(results_dir="results"):
+    """Finished runs from results/train_e2e_*.json, naive-all first. Used by --replot (no training)."""
+    runs = {}
+    for path in sorted(Path(results_dir).glob("train_e2e_*.json")):
+        record = json.loads(path.read_text())
+        runs[record["tag"][len("e2e_"):]] = record
+    return dict(sorted(runs.items(), key=lambda kv: kv[0] != "naive_all"))
+
+
 def plot_summary(results, meta, steps, path):
     import matplotlib
 
@@ -163,8 +172,26 @@ def main(argv=None):
     p.add_argument("--dtype", default="fp32", choices=list(DTYPES))
     p.add_argument("--device", default=None)
     p.add_argument("--seed", type=int, default=1337)
+    p.add_argument("--replot", action="store_true", help="only rebuild the table and chart from saved runs (trains nothing)")
     p.add_argument("--extra", action="append", default=[], metavar="MIX", help='e.g. "attn=triton_flash,layernorm=triton"')
     args = p.parse_args(argv)
+
+    if args.replot:
+        results = load_saved_runs()
+        if len(results) < 2:
+            raise SystemExit("Need at least two saved runs (results/train_e2e_*.json). Run e2e without --replot first.")
+        bench = report.load("attention")
+        meta = dict(bench["meta"]) if bench else harness.collect_meta(torch.device("cpu"), torch.float32)
+        print(markdown_table(results))
+        first = next(iter(results.values()))["args"]
+        steps = first["steps"]
+        meta["dtype"] = first["dtype"]  # the training dtype, not the benchmark file's
+        meta["flush_cache"] = False
+        try:
+            plot_summary(results, meta, steps, "visualizations/e2e_summary.png")
+        except ImportError:
+            print("matplotlib is not installed, so the chart was skipped (see SETUP.md).")
+        return
 
     configs = build_configs(args.extra)
     if len(configs) < 2:
