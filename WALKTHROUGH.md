@@ -105,7 +105,25 @@ valuable when a model barely fits.
 The lesson: always measure the whole job, not just the piece you optimised. That is why this project has both a
 benchmark tool and an end-to-end comparison.
 
-## 9. Things to try
+## 9. The kernel ladder: climbing one idea at a time
+
+Instead of jumping from the plain version straight to the fastest one, the project arranges each operation as a
+**ladder** of levels. Level 0 is the reference, and every higher level adds one idea:
+
+- **LayerNorm:** fuse everything into one kernel, then read each row fewer times, then keep the row on chip,
+  then let several rows share a program and tune the launch.
+- **Matmul:** small tiles, then bigger tiles (more reuse per load), then a launch order that helps the cache,
+  then automatic tuning.
+- **Attention:** three kernels that still store the big table, then one kernel that never stores it, then
+  online softmax (compute the scores once), then skipping the part of the table that is thrown away anyway.
+
+Each level is checked against the reference and timed against the one below it, so you can see what each
+idea is actually worth. The surprise is how uneven the gains are: for LayerNorm nearly all of the gain comes from
+the first step (fusion) and later ideas move the numbers only a little, while for matmul the tile size alone is
+worth about 2x. And a higher level is not guaranteed to be faster, which the charts show honestly. The write-ups in
+`docs/ladder/` explain each step, and CONTRIBUTING.md explains how to add your own level.
+
+## 10. Things to try
 
 1. Run `python -m kernel_lab.demo` and open the three images it writes.
 2. Run the benchmark for one op, then open `visualizations/bench_<op>.png`.

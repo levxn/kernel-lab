@@ -56,19 +56,45 @@ Environment variables: `KERNEL_LAB_DEVICE` (force a device), `KERNEL_LAB_DATA` (
 
 ## The backends
 
-| op | backend | what it is | trainable |
-|---|---|---|---|
-| attention | `naive_pytorch` | the reference: scores, mask, softmax, weighted sum, all as separate PyTorch ops | yes |
-| attention | `sdpa_pytorch` | PyTorch's built-in fused `scaled_dot_product_attention` | yes |
-| attention | `triton` | three Triton steps (batched matmul, causal softmax, batched matmul); builds the full T x T score matrix | yes (hybrid) |
-| attention | `triton_flash` | one fused Triton kernel with online softmax and causal block skipping; never builds the T x T matrix | yes (hybrid) |
-| layernorm | `naive_pytorch` | the reference | yes |
-| layernorm | `triton` | one program per row, fp32 statistics, own backward kernel | yes |
-| matmul | `naive_pytorch` | `torch.matmul`, which is the vendor BLAS library (this is the performance ceiling, not a slow baseline) | yes |
-| matmul | `triton` | tiled GEMM with autotuning, own backward | yes |
+Each op has a **ladder**: a numbered list of implementations of increasing sophistication (`level` 0 is the
+reference). See [The kernel ladder](#the-kernel-ladder) below.
+
+| op | backend | level | what it is | trainable |
+|---|---|---|---|---|
+| attention | `naive_pytorch` | 0 | the reference: scores, mask, softmax, weighted sum, all as separate PyTorch ops | yes |
+| attention | `triton` | 1 | three Triton steps (batched matmul, causal softmax, batched matmul); builds the full T x T score matrix | yes (hybrid) |
+| attention | `triton_two_pass` | 2 | one fused kernel, two passes over the keys; no T x T matrix in memory | no |
+| attention | `triton_flash_noskip` | 3 | online softmax, visits every key block | no |
+| attention | `triton_flash` | 4 | online softmax plus causal block skipping | yes (hybrid) |
+| attention | `sdpa_pytorch` | reference | PyTorch's built-in fused `scaled_dot_product_attention` | yes |
+| layernorm | `naive_pytorch` | 0 | the reference | yes |
+| layernorm | `triton_3pass` | 1 | one fused kernel, three passes over each row | no |
+| layernorm | `triton_2pass` | 2 | one statistics pass (chunk-merged mean/variance) plus a normalize pass | no |
+| layernorm | `triton_row` | 3 | whole row held in registers, one read, one write | no |
+| layernorm | `triton_tuned` | 4 | several rows per program, autotuned | no |
+| layernorm | `triton` | reference | the trainable kernel: row in registers, own backward kernel | yes |
+| matmul | `naive_pytorch` | 0 | `torch.matmul`, which is the vendor BLAS library (the ceiling, not a slow baseline) | yes |
+| matmul | `triton_tile32` | 1 | tiled GEMM with small fixed 32x32 tiles | no |
+| matmul | `triton_tile128` | 2 | fixed 128x128 tiles | no |
+| matmul | `triton_grouped` | 3 | 128x128 tiles in grouped launch order for cache reuse | no |
+| matmul | `triton` | 4 | autotuned tile shapes, own backward kernel | yes |
 
 "Hybrid" means the forward pass is the Triton kernel and the backward pass is recomputed with plain PyTorch.
-Backends that need a GPU (all `triton*`) are skipped automatically on machines without one.
+Backends that need a GPU (all `triton*`) are skipped automatically on machines without one. Backends without a
+`level` (`sdpa_pytorch`, LayerNorm `triton`) are comparison lines, not steps of the ladder.
+
+## The kernel ladder
+
+For each op, `python -m kernel_lab.bench.cli bench --op <op>` also draws `visualizations/ladder_<op>.png`: latency
+at each level, and how much each level gained over the one below it. Higher levels are **not guaranteed to be
+faster**, and the charts show it when they are not.
+
+![attention ladder](docs/images/ladder_attention.png)
+
+Per-level write-ups with measured numbers and honest notes: [LayerNorm](docs/ladder/layernorm.md),
+[matmul](docs/ladder/matmul.md), [attention](docs/ladder/attention.md). To add a level of your own, see
+**[CONTRIBUTING.md](CONTRIBUTING.md)**: it is one file, one decorator, and the tests and benchmark pick it up
+automatically.
 
 ## Results
 
@@ -173,7 +199,7 @@ backward pass and can be used for training.
    ```python
    from kernel_lab.registry import register_backend
 
-   @register_backend("layernorm", "my_kernel", tier=1, description="what is different about it")
+   @register_backend("layernorm", "my_kernel", tier=1, description="what is different about it")  # add level=N to put it on the ladder
    def layernorm(x, weight, bias, eps=1e-5):
        ...  # same signature and shapes as the reference
    ```
@@ -196,8 +222,10 @@ kernel_lab/
   bench/{harness,report,cli,ops_spec}.py   correctness gate, timing, charts, shapes
   dashboard.py  viz.py  e2e.py  demo.py
 tests/                  correctness, gradient, registry, dashboard and helper tests
-docs/images/            charts used in this README
-SETUP.md  WALKTHROUGH.md
+docs/images/            charts used in the docs
+SETUP.md  WALKTHROUGH.md  CONTRIBUTING.md
+.github/                CI workflow (CPU-only) and the pull request template
+docs/ladder/            per-level write-ups
 ```
 
 ## Limitations
