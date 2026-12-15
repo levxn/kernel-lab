@@ -32,6 +32,13 @@ def _load_triton_backend(module_name):
 
 if _triton_usable():
     _load_triton_backend("kernel_lab.ops.layernorm.triton_kernel")
+    _load_triton_backend("kernel_lab.ops.layernorm.triton_3pass")
+    _load_triton_backend("kernel_lab.ops.layernorm.triton_2pass")
+    _load_triton_backend("kernel_lab.ops.layernorm.triton_row")
+    _load_triton_backend("kernel_lab.ops.layernorm.triton_tuned")
     _load_triton_backend("kernel_lab.ops.matmul.triton_kernel")
+    _load_triton_backend("kernel_lab.ops.matmul.triton_tiles")
     _load_triton_backend("kernel_lab.ops.attention.triton_kernel")
     _load_triton_backend("kernel_lab.ops.attention.triton_flash")
+    _load_triton_backend("kernel_lab.ops.attention.triton_two_pass")
+    _load_triton_backend("kernel_lab.ops.attention.triton_flash_noskip")
