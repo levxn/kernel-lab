@@ -14,7 +14,7 @@ the launch configuration, which isolates what each idea buys:
                               columns of B through the GPU's caches instead of fetching them again.
 
 The existing level 4 (`triton`, in triton_kernel.py) adds automatic tuning of the tile shape and warps.
-These levels are forward-only (tier 1): they are for learning and benchmarking.
+These levels are trainable (tier 2): the backward pass uses the same kernel with the same settings.
 """
 
 import torch
@@ -69,16 +69,26 @@ def _gemm_fixed(
     tl.store(c_ptrs, acc.to(c_ptr.dtype.element_ty), mask=(offs_m[:, None] < M) & (offs_n[None, :] < N))
 
 
+class _TiledMatmul(torch.autograd.Function):
+    """Makes a fixed-configuration GEMM trainable: the backward pass uses the same kernel
+    (dA = dC @ B^T and dB = A^T @ dC), so each level is also trained with its own tile settings."""
+
+    @staticmethod
+    def forward(ctx, a, b, run):
+        ctx.save_for_backward(a, b)
+        ctx.run = run
+        return run(a, b)
+
+    @staticmethod
+    def backward(ctx, dc):
+        a, b = ctx.saved_tensors
+        da = ctx.run(dc, b.t()) if ctx.needs_input_grad[0] else None
+        db = ctx.run(a.t(), dc) if ctx.needs_input_grad[1] else None
+        return da, db, None
+
+
 def _make_matmul(block_m, block_n, block_k, group_m, num_warps):
-    def matmul(a, b):
-        if not a.is_cuda:
-            raise ValueError("this backend needs GPU tensors (got a CPU tensor)")
-        # Triton kernels ignore torch.autocast, so mimic what torch.matmul does under it.
-        if torch.is_autocast_enabled("cuda"):
-            dtype = torch.get_autocast_dtype("cuda")
-            a, b = a.to(dtype), b.to(dtype)
-        if b.dtype != a.dtype:
-            b = b.to(a.dtype)
+    def run(a, b):  # one plain kernel launch; a and b have the same dtype
         a3, b3 = a.unsqueeze(0), b.unsqueeze(0)
         _, M, K = a3.shape
         N = b3.shape[2]
@@ -93,6 +103,18 @@ def _make_matmul(block_m, block_n, block_k, group_m, num_warps):
         )
         return c[0]
 
+    def matmul(a, b):
+        if not a.is_cuda:
+            raise ValueError("this backend needs GPU tensors (got a CPU tensor)")
+        # Triton kernels ignore torch.autocast, so mimic what torch.matmul does under it.
+        # These casts are ordinary autograd operations, so gradients still reach the original tensors.
+        if torch.is_autocast_enabled("cuda"):
+            dtype = torch.get_autocast_dtype("cuda")
+            a, b = a.to(dtype), b.to(dtype)
+        if b.dtype != a.dtype:
+            b = b.to(a.dtype)
+        return _TiledMatmul.apply(a, b, run)
+
     return matmul
 
 
@@ -104,5 +126,5 @@ _LEVELS = [
 ]
 
 for _name, _level, _bm, _bn, _bk, _group, _warps, _description in _LEVELS:
-    register_backend("matmul", _name, tier=1, level=_level, gpu_only=True, description=_description)(
+    register_backend("matmul", _name, tier=2, level=_level, gpu_only=True, description=_description)(
         _make_matmul(_bm, _bn, _bk, _group, _warps))

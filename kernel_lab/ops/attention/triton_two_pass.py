@@ -13,7 +13,7 @@ So the big matrix never touches memory, but the scores are computed twice. The n
 "flash" attention) removes that second computation by accumulating the output as it goes.
 
 This level does not skip the masked half of the matrix either; it visits every key block and relies on the
-mask. Forward only (tier 1): it is a learning step.
+mask. It is trainable through the shared hybrid wrapper (this forward pass, backward recomputed in PyTorch).
 """
 
 import torch
@@ -21,6 +21,7 @@ import triton
 import triton.language as tl
 
 from kernel_lab.registry import register_backend
+from kernel_lab.ops.attention.triton_kernel import HybridAttention
 
 BLOCK_M = 64
 BLOCK_N = 64
@@ -61,11 +62,7 @@ def _attention_two_pass(q_ptr, k_ptr, v_ptr, o_ptr, T, scale, D: tl.constexpr, B
     tl.store(o_ptr + base + offs_m[:, None] * D + offs_d[None, :], acc.to(o_ptr.dtype.element_ty), mask=offs_m[:, None] < T)
 
 
-@register_backend(
-    "attention", "triton_two_pass", tier=1, level=2, gpu_only=True,
-    description="Triton, one fused kernel, two passes over the keys (statistics, then probabilities @ V); no TxT matrix in memory.",
-)
-def attention(q, k, v):
+def _forward(q, k, v):
     if not q.is_cuda:
         raise ValueError("this backend needs GPU tensors (got a CPU tensor)")
     B, H, T, D = q.shape
@@ -76,3 +73,11 @@ def attention(q, k, v):
     grid = (triton.cdiv(T, BLOCK_M), B * H)
     _attention_two_pass[grid](q3, k3, v3, out, T, D ** -0.5, D=D, BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, num_warps=4)
     return out.reshape(B, H, T, D)
+
+
+@register_backend(
+    "attention", "triton_two_pass", tier=2, level=2, gpu_only=True,
+    description="Triton, one fused kernel, two passes over the keys (statistics, then probabilities @ V); no TxT matrix in memory. Trainable (hybrid backward).",
+)
+def attention(q, k, v):
+    return HybridAttention.apply(q, k, v, _forward)

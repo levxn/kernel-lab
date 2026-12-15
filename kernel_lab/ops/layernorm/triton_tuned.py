@@ -17,6 +17,7 @@ import triton
 import triton.language as tl
 
 from kernel_lab.registry import register_backend
+from kernel_lab.ops.layernorm._hybrid import HybridLayerNorm
 
 _CONFIGS = [triton.Config({"ROWS": rows}, num_warps=warps) for rows in (1, 2, 4, 8) for warps in (1, 4)]
 MAX_TILE_ELEMENTS = 16384  # ROWS * BLOCK must stay small enough to live in registers
@@ -50,11 +51,7 @@ def _layernorm_tuned(x_ptr, w_ptr, b_ptr, y_ptr, n_rows, dim, eps, DIM_B, N_B,
     tl.store(y_ptr + rows[:, None] * dim + cols[None, :], y.to(y_ptr.dtype.element_ty), mask=mask)
 
 
-@register_backend(
-    "layernorm", "triton_tuned", tier=1, level=4, gpu_only=True,
-    description="Triton, several rows per program with autotuned rows/warps; helps most on short rows.",
-)
-def layernorm(x, weight, bias, eps=1e-5):
+def _forward(x, weight, bias, eps=1e-5):
     if not x.is_cuda:
         raise ValueError("this backend needs a GPU tensor (got a CPU tensor)")
     x2 = x.reshape(-1, x.shape[-1]).contiguous()
@@ -67,3 +64,11 @@ def layernorm(x, weight, bias, eps=1e-5):
     _layernorm_tuned[grid](x2, weight.contiguous(), bias.contiguous(), y, n_rows, dim, eps,
                            triton.next_power_of_2(dim), triton.next_power_of_2(n_rows), BLOCK=block)
     return y.reshape(x.shape)
+
+
+@register_backend(
+    "layernorm", "triton_tuned", tier=2, level=4, gpu_only=True,
+    description="Triton, several rows per program with autotuned rows/warps; helps most on short rows. Trainable (hybrid backward).",
+)
+def layernorm(x, weight, bias, eps=1e-5):
+    return HybridLayerNorm.apply(x, weight, bias, eps, _forward)

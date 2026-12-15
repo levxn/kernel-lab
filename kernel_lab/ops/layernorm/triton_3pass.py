@@ -17,6 +17,7 @@ import triton
 import triton.language as tl
 
 from kernel_lab.registry import register_backend
+from kernel_lab.ops.layernorm._hybrid import HybridLayerNorm
 
 CHUNK = 1024  # elements handled per loop iteration
 
@@ -51,11 +52,7 @@ def _layernorm_3pass(x_ptr, w_ptr, b_ptr, y_ptr, dim, eps, BLOCK: tl.constexpr):
         tl.store(y_ptr + base + cols, ((x - mean) * rstd * w + b).to(y_ptr.dtype.element_ty), mask=mask)
 
 
-@register_backend(
-    "layernorm", "triton_3pass", tier=1, level=1, gpu_only=True,
-    description="Triton, one program per row, three passes over memory (mean, variance, normalize). Any row length.",
-)
-def layernorm(x, weight, bias, eps=1e-5):
+def _forward(x, weight, bias, eps=1e-5):
     if not x.is_cuda:
         raise ValueError("this backend needs a GPU tensor (got a CPU tensor)")
     x2 = x.reshape(-1, x.shape[-1]).contiguous()
@@ -65,3 +62,11 @@ def layernorm(x, weight, bias, eps=1e-5):
     _layernorm_3pass[(rows,)](x2, weight.contiguous(), bias.contiguous(), y, dim, eps,
                               BLOCK=block, num_warps=max(1, min(block // 256, 8)))
     return y.reshape(x.shape)
+
+
+@register_backend(
+    "layernorm", "triton_3pass", tier=2, level=1, gpu_only=True,
+    description="Triton, one program per row, three passes over memory (mean, variance, normalize). Any row length. Trainable (hybrid backward).",
+)
+def layernorm(x, weight, bias, eps=1e-5):
+    return HybridLayerNorm.apply(x, weight, bias, eps, _forward)

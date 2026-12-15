@@ -9,7 +9,7 @@ What is still missing: every key block is visited, even those that lie entirely 
 of the matrix, where every score is thrown away. The next level (`triton_flash`) skips those blocks. This level
 exists so the gain from skipping can be measured on its own.
 
-Forward only (tier 1).
+Trainable through the shared hybrid wrapper (this forward pass, backward recomputed in PyTorch).
 """
 
 import torch
@@ -17,6 +17,7 @@ import triton
 import triton.language as tl
 
 from kernel_lab.registry import register_backend
+from kernel_lab.ops.attention.triton_kernel import HybridAttention
 
 BLOCK_M = 64
 BLOCK_N = 64
@@ -53,11 +54,7 @@ def _flash_noskip(q_ptr, k_ptr, v_ptr, o_ptr, T, scale, D: tl.constexpr, BLOCK_M
     tl.store(o_ptr + base + offs_m[:, None] * D + offs_d[None, :], acc.to(o_ptr.dtype.element_ty), mask=offs_m[:, None] < T)
 
 
-@register_backend(
-    "attention", "triton_flash_noskip", tier=1, level=3, gpu_only=True,
-    description="Triton, one fused kernel with online softmax; visits every key block (no causal block skipping).",
-)
-def attention(q, k, v):
+def _forward(q, k, v):
     if not q.is_cuda:
         raise ValueError("this backend needs GPU tensors (got a CPU tensor)")
     B, H, T, D = q.shape
@@ -68,3 +65,11 @@ def attention(q, k, v):
     grid = (triton.cdiv(T, BLOCK_M), B * H)
     _flash_noskip[grid](q3, k3, v3, out, T, D ** -0.5, D=D, BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, num_warps=4)
     return out.reshape(B, H, T, D)
+
+
+@register_backend(
+    "attention", "triton_flash_noskip", tier=2, level=3, gpu_only=True,
+    description="Triton, one fused kernel with online softmax; visits every key block (no causal block skipping). Trainable (hybrid backward).",
+)
+def attention(q, k, v):
+    return HybridAttention.apply(q, k, v, _forward)
