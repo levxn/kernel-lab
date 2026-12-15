@@ -13,14 +13,15 @@ _REGISTRY = {}  # {op: {name: {"fn": callable, "tier": int, "description": str}}
 _loaded = False
 
 
-def register_backend(op, name, tier=1, description=""):
+def register_backend(op, name, tier=1, description="", gpu_only=False):
     """Decorator that registers `fn` as backend `name` of operation `op`.
 
     tier=1: forward only (benchmark-only). tier=2: has a backward pass, usable for training.
+    gpu_only=True: the backend cannot run on CPU tensors (benchmarks and the training gate skip it there).
     """
 
     def decorator(fn):
-        _REGISTRY.setdefault(op, {})[name] = {"fn": fn, "tier": tier, "description": description}
+        _REGISTRY.setdefault(op, {})[name] = {"fn": fn, "tier": tier, "description": description, "gpu_only": gpu_only}
         return fn
 
     return decorator

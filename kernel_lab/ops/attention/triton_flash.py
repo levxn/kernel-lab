@@ -11,7 +11,7 @@ so the final result equals an ordinary softmax. Scores only ever live in registe
 Causal block skipping: query rows in this block can never look past their own position, so key blocks
 that start after the block's last row are not even visited (about half the work for long sequences).
 
-Training: forward only here; the backward pass is recomputed with PyTorch's SDPA (same hybrid wrapper
+Training: forward only here; the backward pass is recomputed with plain PyTorch ops (same hybrid wrapper
 as triton_kernel.py).
 """
 
@@ -76,8 +76,8 @@ def flash_forward(q, k, v):
 
 
 @register_backend(
-    "attention", "triton_flash", tier=2,
-    description="Triton fused online-softmax attention with causal block skipping (no TxT matrix). Backward recomputed with PyTorch SDPA (hybrid).",
+    "attention", "triton_flash", tier=2, gpu_only=True,
+    description="Triton fused online-softmax attention with causal block skipping (no TxT matrix). Backward recomputed in PyTorch (hybrid).",
 )
 def attention(q, k, v):
     return HybridAttention.apply(q, k, v, flash_forward)

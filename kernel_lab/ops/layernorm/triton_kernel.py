@@ -106,6 +106,6 @@ class _TritonLayerNorm(torch.autograd.Function):
         return dx.reshape(ctx.shape), dweight, dbias, None
 
 
-@register_backend("layernorm", "triton", tier=2, description="Triton: one program per row, fp32 statistics, with backward")
+@register_backend("layernorm", "triton", tier=2, gpu_only=True, description="Triton: one program per row, fp32 statistics, with backward")
 def layernorm(x, weight, bias, eps=1e-5):
     return _TritonLayerNorm.apply(x, weight, bias, eps)

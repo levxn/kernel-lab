@@ -88,6 +88,8 @@ def gate_backend(op, name, device, dtypes):
     Returns (ok, message). Used by train.py so a broken backend can never be trained with."""
     if name == REFERENCE:
         return True, "reference"
+    if list_backends(op)[name].get("gpu_only") and device.type != "cuda":
+        return False, f"needs an NVIDIA/AMD GPU, but the device is {device}"
     ref_fn, fn = get_backend(op, REFERENCE), get_backend(op, name)
     for dtype in dtypes:
         atol, rtol = tolerance_for(dtype)
@@ -135,6 +137,9 @@ def run_op(op, device, dtype, include_large=True, warmup=10, iters=30, flush_cac
 
         ref_ms = None
         for name in order:
+            if backends[name].get("gpu_only") and device.type != "cuda":
+                print(f"  [{op}/{shape['name']}] {name:<16} skipped (needs an NVIDIA/AMD GPU)")
+                continue
             row = {**base, "backend": name, "tier": backends[name]["tier"], "flops": flops, "bytes": nbytes}
             try:
                 out = backends[name]["fn"](*inputs)
@@ -183,6 +188,25 @@ def measure_peaks(device, dtype):
     return peaks
 
 
+def _cpu_name():
+    try:
+        with open("/proc/cpuinfo") as f:  # Linux
+            for line in f:
+                if line.lower().startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    try:  # macOS
+        import subprocess
+
+        out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if out:
+            return out
+    except Exception:
+        pass
+    return platform.processor() or platform.machine() or "cpu"
+
+
 def collect_meta(device, dtype):
     dtype_name = next(k for k, v in DTYPES.items() if v == dtype)
     if device.type == "cuda":
@@ -190,7 +214,7 @@ def collect_meta(device, dtype):
     elif device.type == "mps":
         name = "Apple GPU (mps)"
     else:
-        name = platform.processor() or platform.machine() or "cpu"
+        name = _cpu_name()
     try:
         import triton
 

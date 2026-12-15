@@ -107,7 +107,7 @@ class _TritonMatmul(torch.autograd.Function):
         return da, db
 
 
-@register_backend("matmul", "triton", tier=2, description="Triton tiled GEMM (tl.dot, fp32 accumulate), with backward")
+@register_backend("matmul", "triton", tier=2, gpu_only=True, description="Triton tiled GEMM (tl.dot, fp32 accumulate), with backward")
 def matmul(a, b):
     # Triton kernels ignore torch.autocast, so mimic what torch.matmul does under autocast:
     # run in the autocast dtype. The casts are ordinary autograd ops, so gradients still flow.

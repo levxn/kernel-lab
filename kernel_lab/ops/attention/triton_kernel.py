@@ -8,16 +8,16 @@ This is easy to read and correct, but the (T x T) score and probability matrices
 read back from GPU memory, which is exactly the cost that the fused "flash" version
 (triton_flash.py) avoids.
 
-Training: the forward pass is Triton; the backward pass is recomputed with PyTorch's fused
-scaled_dot_product_attention (see `HybridAttention`). Writing a Triton backward for attention is a
-project of its own.
+Training: the forward pass is Triton; the backward pass is recomputed with plain PyTorch ops
+(see `HybridAttention`). Writing a Triton backward for attention is a project of its own. (Recomputing
+with PyTorch's fused SDPA instead was measured to be slower on the test GPU, so the plain version stays.)
 """
 
 import torch
 import triton
 import triton.language as tl
 
-from kernel_lab.ops.attention.sdpa_pytorch import attention as sdpa_attention
+from kernel_lab.ops.attention.naive_pytorch import attention as naive_attention
 from kernel_lab.ops.matmul.triton_kernel import matmul_batched
 from kernel_lab.registry import register_backend
 
@@ -58,8 +58,7 @@ def attention_forward(q, k, v):
 
 class HybridAttention(torch.autograd.Function):
     """Makes any forward-only attention function trainable: run `forward_fn` for the forward pass and
-    recompute attention with PyTorch's fused (differentiable) SDPA to get gradients in the backward pass.
-    The gradients are mathematically the same as the naive formula; SDPA is just much faster at it."""
+    recompute the (differentiable) naive PyTorch attention to get gradients in the backward pass."""
 
     @staticmethod
     def forward(ctx, q, k, v, forward_fn):
@@ -71,14 +70,14 @@ class HybridAttention(torch.autograd.Function):
         q, k, v = ctx.saved_tensors
         with torch.enable_grad():
             q2, k2, v2 = (t.detach().requires_grad_() for t in (q, k, v))
-            out = sdpa_attention(q2, k2, v2)
+            out = naive_attention(q2, k2, v2)
             dq, dk, dv = torch.autograd.grad(out, (q2, k2, v2), dout)
         return dq, dk, dv, None
 
 
 @register_backend(
-    "attention", "triton", tier=2,
-    description="Triton: scores matmul + causal softmax + PV matmul (materializes TxT). Backward recomputed with PyTorch SDPA (hybrid).",
+    "attention", "triton", tier=2, gpu_only=True,
+    description="Triton: scores matmul + causal softmax + PV matmul (materializes TxT). Backward recomputed in PyTorch (hybrid).",
 )
 def attention(q, k, v):
     return HybridAttention.apply(q, k, v, attention_forward)
